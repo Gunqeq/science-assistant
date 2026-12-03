@@ -1277,6 +1277,24 @@ _PLAN_YEAR_RE = re.compile(r"ปี\s*(?:ที่|ที)?\s*([1-4])(?!\d)")
 _PLAN_TERM_RE = re.compile(r"(?:เทอม|ภาค\s*(?:เรียน|การศึกษา)?\s*(?:ที่|ที)?)\s*([12])(?!\d)")
 _PLAN_STUDY_WORDS = ("วิชา", "เรียน", "แผน", "หน่วยกิต", "ลงทะเบียน", "เทอม", "ภาค")
 
+# หัวข้อนอกเรื่องที่ชัดเจน: คะแนน trigram อาจผ่านเกณฑ์เพราะเจอคำทั่วไปอย่าง "เป็น"/"ประกาศ" ในทุกหน้า
+# (เช่น "วันนี้อากาศเป็นยังไง") ใช้เฉพาะเมื่อคำถามไม่มีเจตนาเรื่องคณะเลย
+_OFFTOPIC_TOPIC_KWS = (
+    "อากาศ", "ฝนตก", "พยากรณ์", "พายุ",
+    "ดูหนัง", "แนะนำหนัง", "หนังเรื่อง", "หนังใหม่", "ซีรีส์", "ซีรี่ส์", "การ์ตูน", "อนิเมะ",
+    "เพลง", "นักร้อง", "ดารา", "หวย", "ลอตเตอรี่", "ราคาทอง", "ราคาน้ำมัน", "หุ้น", "คริปโต",
+    "ฟุตบอล", "บอลคืนนี้", "ผลบอล", "เล่นเกม", "เกมอะไร",
+    "ร้านอาหาร", "ร้านกาแฟ", "สูตรอาหาร", "ทำอาหาร", "กินอะไรดี", "ดูดวง", "ราศี", "แฟน",
+)
+# คำที่ทำให้ "อากาศ" เป็นเรื่องวิชาการ (สาขาสิ่งแวดล้อม)
+_OFFTOPIC_EXCEPT_KWS = ("มลพิษ", "คุณภาพอากาศ", "อุตุนิยม", "บรรยากาศ")
+
+def _is_offtopic_topic(msg_lower):
+    compact = msg_lower.replace(" ", "")
+    if any(k in compact for k in _OFFTOPIC_EXCEPT_KWS):
+        return False
+    return any(k in compact for k in _OFFTOPIC_TOPIC_KWS)
+
 def _build_plan_header_re(msg_lower):
     """ถ้าเป็นคำถามแผนการเรียนรายชั้นปี/เทอม คืน regex ที่จับหัวข้อ 'ปีที่ X ภาคการศึกษาที่ Y'
     ในไฟล์หลักสูตร (ข้อความจาก PDF มักวรรณยุกต์หาย เช่น 'ปีที 2 ภาคการศกษาท 2' จึงจับแบบหลวมๆ)
@@ -1648,6 +1666,8 @@ def _perform_retrieval(user_message, history=None):
         top_doc_ratio = top_doc_score / max(1, len(kw))
         # คำถามทั่วไปที่ไม่มีหมวดเจาะจงและได้แค่คะแนนเศษบังเอิญจาก 3-gram ไม่ต้องส่งเว็บคณะเข้าไป
         low_signal_off_topic = (not has_domain_intent) and (top_doc_ratio < 0.62)
+        if not has_domain_intent and _is_offtopic_topic(msg_lower):
+            low_signal_off_topic = True
 
         max_docs = 12 if (is_staff_q and not detected_majors) else 8
         if is_overview or is_pure_datetime_q:
