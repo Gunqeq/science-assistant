@@ -386,6 +386,31 @@
         .feedback-btn:hover { border-color: #1a5f3f; color: #1a5f3f; }
         .feedback-btn.active-up   { background:#dcfce7; border-color:#16a34a; color:#16a34a; }
         .feedback-btn.active-down { background:#fee2e2; border-color:#dc2626; color:#dc2626; }
+        /* ปุ่มคัดลอก: แยก class จาก .feedback-btn เพราะ sendFeedback() จะ disable ปุ่ม feedback ทั้งแถว */
+        .copy-btn {
+            background: none;
+            border: 1px solid #e5e7eb;
+            border-radius: 99px;
+            padding: 3px 10px;
+            font-size: 0.75rem;
+            cursor: pointer;
+            color: #9ca3af;
+            transition: all 0.2s;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-family: inherit;
+        }
+        .copy-btn:hover { border-color: #1a5f3f; color: #1a5f3f; }
+        .copy-btn.copied { background:#dcfce7; border-color:#16a34a; color:#16a34a; }
+        .copy-btn.copy-failed { background:#fee2e2; border-color:#dc2626; color:#dc2626; }
+        .user-copy-row {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 4px;
+            padding-right: 4px;
+        }
+        .user-copy-row .copy-btn { padding: 2px 8px; font-size: 0.7rem; }
         .feedback-thanks {
             font-size: 0.72rem;
             color: #9ca3af;
@@ -1997,6 +2022,80 @@
             return (text == null ? '' : String(text)).replace(/[&<>"']/g, m => map[m]);
         }
 
+        // ── ปุ่มคัดลอกคำถาม/คำตอบ ───────────────────
+        // แปลงข้อความ markdown ของบอทเป็นข้อความล้วน (ไม่ติด ** หรือ #) สำหรับวางต่อในแชต/เอกสาร
+        function toPlainText(text) {
+            return (text == null ? '' : String(text))
+                .replace(/\*\*(.*?)\*\*/g, '$1')
+                .replace(/__(.*?)__/g, '$1')
+                .replace(/`([^`]*)`/g, '$1')
+                .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+                .replace(/^(\s*)[*\-]\s+/gm, '$1• ')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+        }
+
+        // ทางสำรองสำหรับเบราว์เซอร์ที่ไม่ให้ใช้ navigator.clipboard (เช่น เปิดในแอป LINE หรือผ่าน http)
+        function legacyCopy(text) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.top = '-1000px';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            ta.setSelectionRange(0, text.length); // iOS Safari
+            let ok = false;
+            try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+            document.body.removeChild(ta);
+            return ok;
+        }
+
+        async function copyTextToClipboard(text) {
+            if (navigator.clipboard && window.isSecureContext) {
+                try {
+                    await navigator.clipboard.writeText(text);
+                    return true;
+                } catch (e) { /* ตกไปใช้ทางสำรอง */ }
+            }
+            return legacyCopy(text);
+        }
+
+        function flashCopyButton(btn, ok) {
+            const label = btn.querySelector('.copy-label');
+            const icon = btn.querySelector('i');
+            clearTimeout(btn._copyTimer);
+            btn.classList.remove('copied', 'copy-failed');
+            btn.classList.add(ok ? 'copied' : 'copy-failed');
+            if (label) label.textContent = ok ? 'คัดลอกแล้ว' : 'คัดลอกไม่สำเร็จ';
+            if (icon) icon.className = ok ? 'fas fa-check' : 'fas fa-xmark';
+            btn._copyTimer = setTimeout(() => {
+                btn.classList.remove('copied', 'copy-failed');
+                if (label) label.textContent = 'คัดลอก';
+                if (icon) icon.className = 'far fa-copy';
+            }, 1800);
+        }
+
+        // ใช้ event delegation เพราะข้อความถูกสร้างใหม่ตลอด (รวมข้อความที่โหลดคืนจาก sessionStorage)
+        document.addEventListener('click', async (e) => {
+            const btn = e.target.closest('.copy-btn');
+            if (!btn) return;
+            const msgEl = btn.closest('.message');
+            if (!msgEl) return;
+            const text = toPlainText(msgEl._copyText != null
+                ? msgEl._copyText
+                : (msgEl.querySelector('.message-content')?.innerText || ''));
+            if (!text) return;
+            const ok = await copyTextToClipboard(text);
+            flashCopyButton(btn, ok);
+            if (!ok) {
+                // สุดท้ายจริงๆ: ให้ผู้ใช้กดค้างคัดลอกเองจากกล่องข้อความ
+                window.prompt('คัดลอกข้อความด้านล่าง', text);
+            }
+        });
+
         function formatMessage(text) {
             if (!text) return '';
             let safe = escapeHtml(text.trim());
@@ -2142,11 +2241,17 @@
                     <div class="message-wrapper">
                         <div class="message-content">${formatMessage(message)}</div>
                         <div class="message-time">${time}</div>
+                        <div class="user-copy-row">
+                            <button type="button" class="copy-btn" title="คัดลอกคำถาม" aria-label="คัดลอกคำถาม">
+                                <i class="far fa-copy"></i> <span class="copy-label">คัดลอก</span>
+                            </button>
+                        </div>
                     </div>
                     <div class="message-avatar" style="background:transparent;">
                         ${avatarHtml}
                     </div>
                 `;
+                messageDiv._copyText = message;
                 chatMessages.appendChild(messageDiv);
                 scrollToBottom();
                 if (onFinish) onFinish();
@@ -2165,6 +2270,9 @@
                 }
                 const feedbackHtml = (extra && extra.isQuotaNotice) ? '' : `
                     <div class="feedback-row" id="fb_${msgId}">
+                        <button type="button" class="copy-btn" title="คัดลอกคำตอบ" aria-label="คัดลอกคำตอบ">
+                            <i class="far fa-copy"></i> <span class="copy-label">คัดลอก</span>
+                        </button>
                         <button class="feedback-btn" onclick="sendFeedback('${msgId}', 1, this)">
                             <i class="fas fa-thumbs-up"></i> ถูกต้อง
                         </button>
@@ -2174,6 +2282,7 @@
                         <span class="feedback-thanks" id="thanks_${msgId}">ขอบคุณครับ</span>
                     </div>
                 `;
+                messageDiv._copyText = message;
 
                 if (stream) {
                     if (activeStreamCancel) {
