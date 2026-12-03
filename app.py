@@ -20,6 +20,7 @@ import traceback
 import math
 from collections import Counter
 from bs4 import BeautifulSoup
+import open_courses
 
 from google import genai
 from google.genai import types
@@ -1011,6 +1012,8 @@ def start_scheduler():
             print(f"[Scheduler] Next auto-scrape at {thai_time_str} Thai time ({wait_secs/3600:.1f} hours from now)")
             time.sleep(wait_secs)
             scrape_in_background("auto")
+            # วิชาที่เปิดสอน: ดึงใหม่ทุกวัน เทอมเปลี่ยนตามที่สำนักทะเบียนตั้งไว้เอง
+            open_courses.refresh_in_background()
             try:
                 with app.app_context():
                     from datetime import timedelta as _td
@@ -2493,6 +2496,12 @@ def ask_gemini(user_message, history=None, return_debug=False):
         calendar_status_note = _build_calendar_status_note(docs_to_use)
     if ret.get("is_grade_release_q"):
         calendar_status_note += _build_grade_release_note(docs_to_use)
+
+    # วิชาที่เปิดสอนเทอมนี้จากสำนักทะเบียน: ต่อท้าย context_str เพื่อให้ขั้นตรวจคำตอบเห็นข้อมูลนี้ด้วย
+    try:
+        context_str += open_courses.build_open_courses_note(user_message, detected_majors)
+    except Exception as e:
+        print(f"[OpenCourses] Note error: {e}")
 
     system = f"""{prompt}
 
@@ -4232,6 +4241,7 @@ def initialize_app():
         migrate_faq_from_excel()
         load_faq_from_excel()
         sync_discovered_links_from_db()
+    open_courses.refresh_in_background()
     start_scheduler()
 
 def load_curriculum_pdfs():
