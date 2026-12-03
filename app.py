@@ -1078,6 +1078,34 @@ def get_pdf_category(fn):
 ALL_PDFS     = sorted([f for f in os.listdir(PDF_DIR) if f.endswith(".pdf")]) if os.path.exists(PDF_DIR) else []
 PDF_LIST_STR = "\n".join(f"- {f}" for f in ALL_PDFS)
 
+# ชื่อไฟล์ txt ของเล่มหลักสูตร → สาขา (ใช้ key เดียวกับ _MAJOR_MAP ใน _perform_retrieval)
+_CURRICULUM_TXT_MAJOR = {
+    "AppliedChemistry_65.txt": "chem",
+    "ComputerScience_65.txt": "cs",
+    "DataAnalytics_Actuarial_65.txt": "data",
+    "DigitalTechnology_66.txt": "dst",
+    "EnvironmentalScience_65.txt": "env",
+    "GeneralEducation_67.txt": "gened",
+    "Physics_66.txt": "physics",
+}
+
+def _curriculum_pdfs_for_answer(docs_to_use, detected_majors, limit=2):
+    """คืนชื่อไฟล์ PDF เล่มหลักสูตรที่ควรแนบท้ายคำตอบ
+    แนบเฉพาะเล่มที่ (1) ชิ้นข้อมูลถูกส่งให้ AI ใช้ตอบจริง และ (2) เป็นของสาขาที่ผู้ใช้ระบุ
+    ถ้ายังไม่รู้สาขา (บอทกำลังถามสาขากลับ) จะไม่แนบ"""
+    if not detected_majors:
+        return []
+    pdfs = []
+    for d in docs_to_use or []:
+        src = os.path.basename(d.get("source", ""))
+        major = _CURRICULUM_TXT_MAJOR.get(src)
+        if not major or major not in detected_majors:
+            continue
+        pdf_name = src[:-4] + ".pdf"
+        if pdf_name not in pdfs and os.path.exists(os.path.join(CURRICULUM_PDF_DIR, pdf_name)):
+            pdfs.append(pdf_name)
+    return pdfs[:limit]
+
 # ──────────────────────────────────────────
 # Gemini helper
 # ──────────────────────────────────────────
@@ -2738,6 +2766,12 @@ def ask_gemini(user_message, history=None, return_debug=False):
         has_pdf=bool(good_files)
     )
 
+    # แนบเล่มหลักสูตร (PDF) เป็นเอกสารอ้างอิง เมื่อคำตอบใช้ข้อมูลจากไฟล์หลักสูตรของสาขาที่ผู้ใช้ถาม
+    # (ทำหลังเลือกลิงก์ เพื่อไม่ให้ไปลดจำนวนปุ่มลิงก์ระบบ)
+    for cur_pdf in _curriculum_pdfs_for_answer(docs_to_use, detected_majors):
+        if cur_pdf not in good_files:
+            good_files.append(cur_pdf)
+
     query_context = (user_message + " " + bot_text).lower()
     bot_text = sanitize_bot_output(bot_text, has_links=bool(good_links), query_context=query_context)
 
@@ -3208,8 +3242,8 @@ def api_documents():
     if _DOCUMENTS_CACHE is not None:
         return jsonify(_DOCUMENTS_CACHE)
     docs = [
-        {"id": i, "name": fn, "category": cat}
-        for i, (_, fn, _, cat) in enumerate(_list_downloadable_pdfs(), 1)
+        {"id": i, "name": fn, "title": title, "category": cat}
+        for i, (_, fn, title, cat) in enumerate(_list_downloadable_pdfs(), 1)
     ]
     _DOCUMENTS_CACHE = docs
     return jsonify(docs)

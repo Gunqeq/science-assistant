@@ -1785,6 +1785,11 @@
                 .catch(error => console.error('Error loading documents:', error));
         }
 
+        // ชื่อที่แสดงบนปุ่มไฟล์: เล่มหลักสูตรใช้ชื่อภาษาไทย (เช่น "เล่มหลักสูตร วิทยาการคอมพิวเตอร์ (2565)") แทนชื่อไฟล์
+        function pdfDisplayName(pdf) {
+            return (pdf.category === 'เล่มหลักสูตร' && pdf.title) ? pdf.title : pdf.name;
+        }
+
         // Display bot-suggested PDFs in the sidebar (reset each time)
         function showSuggestedFiles(filenames) {
             const placeholder = document.getElementById('downloads-placeholder');
@@ -1817,7 +1822,7 @@
                 item.innerHTML = `
                     <div class="pdf-icon"><i class="fas fa-file-pdf"></i></div>
                     <div class="pdf-info">
-                        <div class="pdf-name">${escapeHtml(pdf.name)}</div>
+                        <div class="pdf-name">${escapeHtml(pdfDisplayName(pdf))}</div>
                         <div class="pdf-category">${escapeHtml(pdf.category)}</div>
                     </div>
                     <div class="download-icon"><i class="fas fa-download"></i></div>
@@ -2200,7 +2205,7 @@
                         if (pdf && pdf.id) {
                             html += `<a class="inline-res-btn" href="/download/${pdf.id}">`
                                  + `<i class="fa-solid fa-file-pdf" style="font-size:0.75rem;color:#dc2626;"></i> `
-                                 + `<span>${escapeHtml(pdf.name)}</span> `
+                                 + `<span>${escapeHtml(pdfDisplayName(pdf))}</span> `
                                  + `<i class="fa-solid fa-download" style="font-size:0.7rem;margin-left:3px;opacity:0.85;"></i>`
                                  + `</a>`;
                         } else {
