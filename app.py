@@ -1454,6 +1454,12 @@ def _perform_retrieval(user_message, history=None):
     is_fallback = False
     has_cal_match = False
     raw_compact = msg_lower.replace(" ", "")
+    # ถามเวลาเกรด/ผลการเรียนออก (ไม่ใช่ถามเกณฑ์เกรดเฉลี่ย เช่น ติดโปร เกียรตินิยม)
+    is_grade_release_q = (
+        any(k in raw_compact for k in ("เกรด", "ผลการเรียน", "ผลการศึกษา", "ผลสอบ", "คะแนนสอบ"))
+        and any(k in raw_compact for k in ("ออก", "เมื่อไหร่", "เมื่อไร", "วันไหน", "วันที่", "ตอนไหน", "ประกาศ", "ขึ้น", "ดูได้", "ดูที่ไหน", "ดูยังไง", "เช็ค"))
+        and not any(k in raw_compact for k in ("เฉลี่ย", "gpa", "gpax", "ติดโปร", "เกียรตินิยม", "รีไทร์", "พ้นสภาพ"))
+    )
     is_overview = any(p in raw_compact for p in (
         "มีข้อมูลอะไรบ้าง", "มีข้อมูลด้านไหน", "มีข้อมูลเรื่องอะไร", "มีข้อมูลอะไร",
         "ช่วยอะไรได้บ้าง", "ช่วยเรื่องอะไรได้บ้าง", "ทำอะไรได้บ้าง", "ถามอะไรได้บ้าง",
@@ -1615,6 +1621,9 @@ def _perform_retrieval(user_message, history=None):
                    "ปฏิทิน", "เปิดเทอม", "ปิดเทอม", "เปิดภาค", "ปิดภาค",
                    "ลงทะเบียน", "ถอน", "ดรอป", "add/drop", "add-drop", "เพิ่มวิชา", "เพิ่มรายวิชา", "ลงทะเบียนเพิ่ม", "แอดวิชา", "แอดมือ", "ขอแอด", "กำหนดการ", "เทอม", "ภาคเรียน", "วันสุดท้าย")
         has_cal_match = any(k in cal_clean_text for k in _cal_kw) or bool(re.search(r'(?<![ก-๙])สอบ(?![ก-๙])', cal_clean_text))
+        # ถามว่าเกรดออกเมื่อไหร่: ปฏิทินไม่มีคำว่า "เกรด" มีแต่ "ส่งคะแนนสอบไล่" จึงต้องดันเอกสารปฏิทินเอง
+        if is_grade_release_q:
+            has_cal_match = True
         # คำถามแผนการเรียนมีคำว่า "เทอม" แต่ไม่ได้ถามปฏิทิน จึงไม่ดันเอกสารปฏิทินขึ้นมาแย่งที่
         if plan_header_re and not any(k in msg_lower for k in ("ปฏิทิน", "สอบ", "วันสุดท้าย", "กำหนดการ", "เปิดเทอม", "ปิดเทอม")):
             has_cal_match = False
@@ -1736,6 +1745,7 @@ def _perform_retrieval(user_message, history=None):
         "is_overview": is_overview,
         "is_all_programs_q": is_all_programs_q,
         "has_cal_match": has_cal_match,
+        "is_grade_release_q": is_grade_release_q,
         "context_str": context_str,
         "faq_str": faq_str
     }
@@ -2147,6 +2157,35 @@ def _build_calendar_status_note(docs_to_use, today_date=None) -> str:
     lines.append("ให้ยึดสถานะข้างต้นฟันธงตั้งแต่ประโยคแรกว่าขณะนี้ดำเนินการได้หรือไม่ และห้ามข้ามช่วงที่กำลังเปิดอยู่ในวันนี้\n")
     return "\n".join(lines)
 
+def _build_grade_release_note(docs_to_use) -> str:
+    """คำถาม "เกรดออกเมื่อไหร่": ดึงแถวกำหนดส่ง/แก้ไขคะแนนจากปฏิทินภาคปกติ (#home) มาให้ AI ตอบเป็นวันที่
+    ปฏิทินไม่มีแถว "ประกาศเกรด" ตรงๆ วันสุดท้ายของการส่งคะแนนสอบไล่ คือวันที่เกรดควรขึ้นครบใน MyKU"""
+    rows = []
+    for doc in docs_to_use or []:
+        src = doc.get("source", "").lower()
+        if not ("ปฏิทิน" in doc.get("category", "") or "calender" in src) or "#inter" in src:
+            continue
+        for line in doc.get("content", "").splitlines():
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) < 3 or not re.match(r"^\d+$", parts[0]):
+                continue
+            desc = re.sub(r"\s+", " ", " | ".join(parts[1:-1])).strip()
+            if "คะแนน" in desc and "คะแนนเฉลี่ย" not in desc:
+                row = f"- {desc[:160]} | {parts[-1]}"
+                if row not in rows:
+                    rows.append(row)
+    if not rows:
+        return ""
+    return (
+        "\n[หมายเหตุระบบ] ผู้ใช้ถามว่าเกรด/ผลการเรียนออกเมื่อไหร่ แถวที่เกี่ยวข้องจากปฏิทินการศึกษาภาคปกติ (ภาษาไทย):\n"
+        + "\n".join(rows[:6])
+        + "\nวิธีตอบ: ประโยคแรกให้บอกวันที่ทันที ระบุภาคเรียนและปีการศึกษาตามหัวปฏิทินใน Context "
+          "ตามรูปแบบ \"เกรดภาค[ต้น/ปลาย] ปีการศึกษา [ปี] จะขึ้นครบในระบบภายใน [วันที่] ซึ่งเป็นวันสุดท้ายที่อาจารย์ต้องส่งคะแนนสอบไล่\" "
+          "อธิบายว่าเกรดแต่ละวิชาทยอยขึ้นเมื่ออาจารย์ส่งคะแนน จึงอาจเห็นก่อนวันนั้น "
+          "แล้วบอกวิธีดู: ระบบ MyKU (my.ku.th) เมนูผลการเรียน ถ้ามีแถวแก้คะแนน I/N หรือเปลี่ยนแปลงคะแนนของผู้ขอจบ ให้บอกวันที่ไว้ด้วยสั้นๆ "
+          "ใช้วันที่จากปฏิทินภาษาไทยเท่านั้น ห้ามใช้ปฏิทินหลักสูตรนานาชาติ (#inter) ห้ามตอบแค่ว่าให้ดูปฏิทินเอง\n"
+    )
+
 def get_thai_now_str():
     """ส่งคืนวันเวลาไทยปัจจุบัน UTC+7 สำหรับแนบใน System Context (คำนวณสดเสมอ รองรับทั้ง Render และเครื่องมหาลัย)"""
     from datetime import timedelta
@@ -2353,6 +2392,8 @@ def ask_gemini(user_message, history=None, return_debug=False):
     calendar_status_note = ""
     if ret.get("has_cal_match") or any("ปฏิทิน" in d.get("category", "") for d in docs_to_use):
         calendar_status_note = _build_calendar_status_note(docs_to_use)
+    if ret.get("is_grade_release_q"):
+        calendar_status_note += _build_grade_release_note(docs_to_use)
 
     system = f"""{prompt}
 
